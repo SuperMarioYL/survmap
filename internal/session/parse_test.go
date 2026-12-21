@@ -1,7 +1,11 @@
 package session
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -160,5 +164,88 @@ func TestParse_TooLongLineReturnsError(t *testing.T) {
 		strings.Repeat("x", 33*1024*1024) + `"}]}}`
 	if _, err := Parse(strings.NewReader(huge)); err == nil {
 		t.Fatal("expected an error for a record larger than the scanner buffer")
+	}
+}
+
+// failedEditTranscript is the v0.5.0 regression trigger: turn 1 is an Edit
+// whose old_string is absent, so Claude Code rejects it with an is_error:true
+// tool_result; turn 2 applies the real Edit that writes func fresh() {}.
+const failedEditTranscript = `{"type":"assistant","timestamp":"2026-08-15T10:00:00Z","uuid":"u1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_fail","name":"Edit","input":{"file_path":"main.go","old_string":"func missing() {}","new_string":"func fresh() {}"}}]}}
+{"type":"user","timestamp":"2026-08-15T10:00:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_fail","is_error":true,"content":"Error: String to replace not found in file."}]}}
+{"type":"assistant","timestamp":"2026-08-15T10:01:00Z","uuid":"u2","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ok","name":"Edit","input":{"file_path":"main.go","old_string":"func keep() {}","new_string":"func keep() {}\n\nfunc fresh() {}"}}]}}
+{"type":"user","timestamp":"2026-08-15T10:01:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_ok","is_error":false,"content":"ok"}]}}
+`
+
+// TestParse_SkipsFailedToolResultEdits is the v0.5.0 regression: a tool_use
+// whose tool_result carries is_error:true was rejected and never changed the
+// file, so it must not become a turn that can claim HEAD lines.
+func TestParse_SkipsFailedToolResultEdits(t *testing.T) {
+	turns, err := Parse(strings.NewReader(failedEditTranscript))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 1 {
+		t.Fatalf("got %d turns want 1 (the rejected Edit must be dropped)", len(turns))
+	}
+	if turns[0].ID != "u2" || len(turns[0].Edits) != 1 {
+		t.Fatalf("unexpected turn: %+v", turns[0])
+	}
+	ed := turns[0].Edits[0]
+	if ed.Path != "main.go" || ed.Tool != "Edit" {
+		t.Fatalf("unexpected edit: %+v", ed)
+	}
+	if want := []string{"", "func fresh() {}"}; !equalStrings(ed.AddedLines, want) {
+		t.Fatalf("added=%q want %q", ed.AddedLines, want)
+	}
+
+	t.Run("successful tool_result is still scored", func(t *testing.T) {
+		okTranscript := strings.Replace(failedEditTranscript, `"is_error":true`, `"is_error":false`, 1)
+		turns, err := Parse(strings.NewReader(okTranscript))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(turns) != 2 {
+			t.Fatalf("got %d turns want 2 when the first Edit succeeded", len(turns))
+		}
+	})
+
+	t.Run("transcript whose only Edit failed yields no turns", func(t *testing.T) {
+		onlyFailed := strings.Join(strings.SplitN(failedEditTranscript, "\n", 3)[:2], "\n")
+		turns, err := Parse(strings.NewReader(onlyFailed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(turns) != 0 {
+			t.Fatalf("got %d turns want 0: %+v", len(turns), turns)
+		}
+	})
+}
+
+// TestParse_StripsLeadingBOM is the v0.5.0 regression: a UTF-8 BOM at the start
+// of the transcript made json.Unmarshal reject the first record, silently
+// dropping the first assistant Write turn.
+func TestParse_StripsLeadingBOM(t *testing.T) {
+	sample, err := os.ReadFile(filepath.Join("..", "..", "examples", "sample.jsonl"))
+	if err != nil {
+		t.Fatalf("read sample transcript: %v", err)
+	}
+	plain, err := Parse(bytes.NewReader(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plain) != 2 {
+		t.Fatalf("BOM-less sample parsed %d turns want 2", len(plain))
+	}
+
+	bom := append([]byte{0xEF, 0xBB, 0xBF}, sample...)
+	got, err := Parse(bytes.NewReader(bom))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("BOM-prefixed sample parsed %d turns want 2 (first record dropped)", len(got))
+	}
+	if !reflect.DeepEqual(got, plain) {
+		t.Fatalf("BOM-prefixed sample differs from BOM-less parse:\n got=%+v\nwant=%+v", got, plain)
 	}
 }

@@ -44,18 +44,21 @@ type Turn struct {
 }
 
 // Parse reads a Claude Code session transcript (JSONL) and returns the
-// assistant turns with their file edits, in order. Non-assistant lines and
-// lines that fail to unmarshal are skipped (the transcript interleaves tool
-// results and system records).
+// assistant turns with their file edits, in order. Lines that fail to unmarshal
+// are skipped (the transcript interleaves tool results and system records).
+// The records are read before the turns are built so a tool_result with
+// is_error:true can exclude the rejected tool_use it belongs to; a rejected
+// edit never touched the file and must not claim HEAD lines. A leading UTF-8
+// BOM on any line is stripped before decoding.
 func Parse(r io.Reader) ([]Turn, error) {
 	scanner := bufio.NewScanner(r)
 	// Sessions can embed large file contents on a single line.
 	scanner.Buffer(make([]byte, 0, 64*1024), 32*1024*1024)
 
-	var turns []Turn
-	turnIdx := 0
+	var entries []transcriptEntry
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimPrefix(scanner.Text(), "\ufeff")
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
@@ -64,10 +67,22 @@ func Parse(r io.Reader) ([]Turn, error) {
 			// Not a structured record we care about (e.g. a raw tool result).
 			continue
 		}
+		if ent.Type == "assistant" || ent.Type == "user" {
+			entries = append(entries, ent)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("scan transcript: %w", err)
+	}
+
+	failed := failedToolUses(entries)
+	var turns []Turn
+	turnIdx := 0
+	for _, ent := range entries {
 		if ent.Type != "assistant" {
 			continue
 		}
-		t, ok := parseAssistant(ent)
+		t, ok := parseAssistant(ent, failed)
 		if !ok || len(t.Edits) == 0 {
 			// Assistant turn with no file edits carries no survival signal.
 			continue
@@ -78,10 +93,35 @@ func Parse(r io.Reader) ([]Turn, error) {
 		}
 		turns = append(turns, t)
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan transcript: %w", err)
-	}
 	return turns, nil
+}
+
+// failedToolUses returns the tool_use ids whose matching tool_result record
+// reports is_error:true. A rejected Edit (for example old_string not found)
+// still appears as a normal assistant tool_use block; only the user record
+// carrying its tool_result says the edit was not applied.
+func failedToolUses(entries []transcriptEntry) map[string]bool {
+	failed := make(map[string]bool)
+	for _, ent := range entries {
+		if ent.Type != "user" || len(ent.Message) == 0 {
+			continue
+		}
+		var msg message
+		if err := json.Unmarshal(ent.Message, &msg); err != nil {
+			continue
+		}
+		var blocks []block
+		if err := json.Unmarshal(msg.Content, &blocks); err != nil {
+			// String content carries no tool_result blocks.
+			continue
+		}
+		for _, b := range blocks {
+			if b.Type == "tool_result" && b.IsError && b.ToolUseID != "" {
+				failed[b.ToolUseID] = true
+			}
+		}
+	}
+	return failed
 }
 
 // --- transcript schema (the subset we read) ---
@@ -99,10 +139,13 @@ type message struct {
 }
 
 type block struct {
-	Type  string          `json:"type"`
-	Name  string          `json:"name"`  // tool_use name
-	Text  string          `json:"text"`  // text block
-	Input json.RawMessage `json:"input"` // tool_use input
+	Type      string          `json:"type"`
+	ID        string          `json:"id"`          // tool_use id
+	ToolUseID string          `json:"tool_use_id"` // tool_result target
+	IsError   bool            `json:"is_error"`    // tool_result error flag
+	Name      string          `json:"name"`        // tool_use name
+	Text      string          `json:"text"`        // text block
+	Input     json.RawMessage `json:"input"`       // tool_use input
 }
 
 type writeInput struct {
@@ -111,9 +154,9 @@ type writeInput struct {
 }
 
 type editInput struct {
-	FilePath   string `json:"file_path"`
-	OldString  string `json:"old_string"`
-	NewString  string `json:"new_string"`
+	FilePath  string `json:"file_path"`
+	OldString string `json:"old_string"`
+	NewString string `json:"new_string"`
 }
 
 type multiEditInput struct {
@@ -133,7 +176,7 @@ type notebookInput struct {
 	CellNumber   int    `json:"cell_number"`
 }
 
-func parseAssistant(ent transcriptEntry) (Turn, bool) {
+func parseAssistant(ent transcriptEntry, failed map[string]bool) (Turn, bool) {
 	var msg message
 	if len(ent.Message) == 0 {
 		return Turn{}, false
@@ -165,6 +208,11 @@ func parseAssistant(ent transcriptEntry) (Turn, bool) {
 
 	for _, b := range blocks {
 		if b.Type != "tool_use" {
+			continue
+		}
+		if b.ID != "" && failed[b.ID] {
+			// The tool_result reported an error: this edit was rejected and
+			// never changed the file.
 			continue
 		}
 		fe, ok := parseEdit(b.Name, b.Input)

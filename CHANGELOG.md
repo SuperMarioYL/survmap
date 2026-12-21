@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0
+
+- **fix**: a rejected `Edit` whose `tool_result` carries `is_error:true` is no longer scored as a turn. The parser correlates `tool_use` ids with failed `tool_result` records, so a phantom turn can no longer claim the HEAD line the successful retry actually wrote.
+- **fix**: edit paths are canonicalized across symlinked repo roots and absolute paths in either spelling, so a repo reached through a symlink no longer scores 100% churn. Genuine repo-relative names such as `..foo` are preserved.
+- **fix**: `survmap heatmap --html` writes its report through a temp file and rename, so a failed write leaves the previous valid report intact and no temporary file behind.
+- **fix**: a leading UTF-8 BOM in a JSONL transcript is stripped before decoding, so the first assistant edit record is no longer silently dropped.
+- **fix**: unreadable HEAD git objects (missing or corrupt commit, tree or blob) now fail scoring with a non-zero error instead of reporting a confident 100%-churn verdict.
+
 ## v0.4.0
 
 - **fix**: an `Edit` now scores only the lines it actually introduces. Unchanged context lines copied into `new_string` are no longer counted as added, so a one-line change inside a function neither inflates the added-line count nor turns the next turn's context copies into churn. Two one-line edits in the same function used to read "50% of added lines were churn"; they now read 0%.

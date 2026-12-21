@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -438,4 +439,89 @@ func writeBilly(root, rel, content string) error {
 		return err
 	}
 	return os.WriteFile(full, []byte(content), 0o644)
+}
+
+// TestScore_FailedToolResultEditIsNotATurn is the v0.5.0 end-to-end regression:
+// a rejected Edit (tool_result is_error:true) must not become a turn that
+// claims the HEAD line the later successful retry actually wrote. Honest
+// verdict: 1 turn, 1/1 lines survived, 0 wasted turns, 0% churn.
+func TestScore_FailedToolResultEditIsNotATurn(t *testing.T) {
+	headContent := "package main\n\nfunc keep() {}\n\nfunc fresh() {}\n"
+	dir := commitFileRepo(t, headContent)
+	const transcript = `{"type":"assistant","timestamp":"2026-08-15T10:00:00Z","uuid":"u1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_fail","name":"Edit","input":{"file_path":"main.go","old_string":"func missing() {}","new_string":"func fresh() {}"}}]}}
+{"type":"user","timestamp":"2026-08-15T10:00:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_fail","is_error":true,"content":"Error: String to replace not found in file."}]}}
+{"type":"assistant","timestamp":"2026-08-15T10:01:00Z","uuid":"u2","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ok","name":"Edit","input":{"file_path":"main.go","old_string":"func keep() {}","new_string":"func keep() {}\n\nfunc fresh() {}"}}]}}
+{"type":"user","timestamp":"2026-08-15T10:01:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_ok","is_error":false,"content":"ok"}]}}
+`
+	turns, err := session.Parse(strings.NewReader(transcript))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 1 {
+		t.Fatalf("got %d turns want 1 (the rejected Edit must be excluded)", len(turns))
+	}
+	g, err := git.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Score(turns, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Turns) != 1 || m.TotalAdded != 1 || m.TotalSurvived != 1 || m.TotalChurned != 0 {
+		t.Fatalf("turns/added/survived/churned = %d/%d/%d/%d want 1/1/1/0",
+			len(m.Turns), m.TotalAdded, m.TotalSurvived, m.TotalChurned)
+	}
+	if m.WastedTurns != 0 || m.Turns[0].Status != StatusSurvived {
+		t.Fatalf("wasted=%d status=%s want 0/survived", m.WastedTurns, m.Turns[0].Status)
+	}
+	if m.SurvivalRatio != 1.0 {
+		t.Fatalf("survival ratio=%v want 1.0 (0%% churn)", m.SurvivalRatio)
+	}
+}
+
+// TestScore_BOMTranscriptMatchesBomless is the v0.5.0 end-to-end regression:
+// prepending a UTF-8 BOM to the shipped sample transcript must score exactly
+// like the BOM-less file (2 turns, 10 added, 6 survived, 60.0%, 40% churn).
+func TestScore_BOMTranscriptMatchesBomless(t *testing.T) {
+	sampled, err := os.ReadFile(filepath.Join("..", "..", "examples", "sample.jsonl"))
+	if err != nil {
+		t.Fatalf("read sample transcript: %v", err)
+	}
+	head, err := os.ReadFile(filepath.Join("..", "..", "examples", "repo", "main.go"))
+	if err != nil {
+		t.Fatalf("read example repo file: %v", err)
+	}
+	dir := commitFileRepo(t, string(head))
+	g, err := git.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plainTurns, err := session.Parse(strings.NewReader(string(sampled)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := Score(plainTurns, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bomTurns, err := session.Parse(strings.NewReader("\ufeff" + string(sampled)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bom, err := Score(bomTurns, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bom.Turns) != 2 || bom.TotalAdded != 10 || bom.TotalSurvived != 6 || bom.TotalChurned != 4 || bom.WastedTurns != 1 {
+		t.Fatalf("BOM score turns/added/survived/churned/wasted = %d/%d/%d/%d/%d want 2/10/6/4/1",
+			len(bom.Turns), bom.TotalAdded, bom.TotalSurvived, bom.TotalChurned, bom.WastedTurns)
+	}
+	if bom.SurvivalRatio != 0.6 {
+		t.Fatalf("BOM survival ratio=%v want 0.6", bom.SurvivalRatio)
+	}
+	if !reflect.DeepEqual(bom, plain) {
+		t.Fatalf("BOM-prefixed sample scored differently from BOM-less:\n got=%+v\nwant=%+v", bom, plain)
+	}
 }

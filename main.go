@@ -17,7 +17,7 @@ import (
 )
 
 // Version is the single source of truth for the release tag (see VERSION).
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 // newRootCmd builds the CLI tree. It is a function so tests can inspect the
 // help surface without executing the command.
