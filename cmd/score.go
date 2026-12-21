@@ -94,22 +94,52 @@ func loadTurns(sessionPath string) ([]session.Turn, error) {
 }
 
 // normalizePaths converts every edit's file path to a canonical repo-relative,
-// forward-slash path so it can be looked up in the HEAD tree. Absolute paths
-// are made relative to the repo root (filepath.Rel also cleans them); already-
-// relative paths are canonicalized with path.Clean so spelling variants of the
-// same file ("./main.go", "sub/../main.go") resolve exactly like "main.go" —
-// both for the HEAD tree lookup and for the session-wide per-file claim set.
+// forward-slash path so it can be looked up in the HEAD tree. Symlinks are
+// resolved on both the repo root and absolute edit paths before relativizing,
+// so a repo reached through a symlinked parent and an edit recorded through a
+// different spelling share one canonical path. Deleted files resolve through
+// their deepest existing ancestor, and already-relative paths are canonicalized
+// with path.Clean so spelling variants ("./main.go", "sub/../main.go") resolve
+// exactly like "main.go" — both for the HEAD tree lookup and for the
+// session-wide per-file claim set.
 func normalizePaths(repoRoot string, turns []session.Turn) []session.Turn {
+	root := resolveSymlinks(repoRoot)
 	for ti := range turns {
 		for ei := range turns[ti].Edits {
-			p := turns[ti].Edits[ei].Path
-			if filepath.IsAbs(p) {
-				if rel, err := filepath.Rel(repoRoot, p); err == nil && !strings.HasPrefix(rel, "..") {
-					p = rel
-				}
-			}
-			turns[ti].Edits[ei].Path = path.Clean(filepath.ToSlash(p))
+			turns[ti].Edits[ei].Path = canonicalEditPath(root, turns[ti].Edits[ei].Path)
 		}
 	}
 	return turns
+}
+
+func canonicalEditPath(root, p string) string {
+	if filepath.IsAbs(p) {
+		resolved := resolveSymlinks(p)
+		if rel, err := filepath.Rel(root, resolved); err == nil && !isOutsideRepo(rel) {
+			p = rel
+		}
+	}
+	return path.Clean(filepath.ToSlash(p))
+}
+
+// resolveSymlinks resolves symlinks along p. When p itself does not exist (for
+// example an edit to a file deleted before scoring), it resolves the deepest
+// existing ancestor and rejoins the remaining components. On error it falls
+// back to the original path.
+func resolveSymlinks(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(resolveSymlinks(parent), filepath.Base(p))
+}
+
+// isOutsideRepo reports whether a filepath.Rel result escapes the repo root.
+// Both ".." and "../..." escape, while a legitimate name such as "..foo" does
+// not.
+func isOutsideRepo(rel string) bool {
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

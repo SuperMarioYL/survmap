@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -48,11 +49,52 @@ func runHeatmap(sessionPath, repoPath, htmlOut string, interactive bool) error {
 		return err
 	}
 	if htmlOut != "" {
-		return os.WriteFile(htmlOut, []byte(render.RenderHTML(m, sessionPath)), 0o644)
+		html := render.RenderHTML(m, sessionPath)
+		if err := writeFileAtomic(htmlOut, []byte(html)); err != nil {
+			return fmt.Errorf("write html report: %w", err)
+		}
+		return nil
 	}
 	if interactive {
 		return render.RunInteractiveHeatmap(m, sessionPath)
 	}
 	fmt.Print(render.RenderHeatmap(m, sessionPath))
+	return nil
+}
+
+// writeFileAtomic writes data to a temp file in the destination directory and
+// renames it over path, so a failed write leaves any previous report intact
+// and never leaves a temp file behind.
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".survmap-html-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		tmp.Close()
+		os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
 	return nil
 }
