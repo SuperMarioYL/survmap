@@ -7,6 +7,7 @@
 - **fix**: `survmap heatmap --html` writes its report through a temp file and rename, so a failed write leaves the previous valid report intact and no temporary file behind.
 - **fix**: a leading UTF-8 BOM in a JSONL transcript is stripped before decoding, so the first assistant edit record is no longer silently dropped.
 - **fix**: unreadable HEAD git objects (missing or corrupt commit, tree or blob) now fail scoring with a non-zero error instead of reporting a confident 100%-churn verdict.
+- **docs**: refreshed the bilingual README pair (quickstart, FAQ, limits and roadmap), re-recorded `assets/demo.cast` against the current binary, and corrected the stale heatmap viewer comment now that HTML export ships.
 
 ## v0.4.0
 

@@ -110,8 +110,8 @@ func RenderHeatmap(m attribution.SessionSurvivalMap, sessionID string) string {
 }
 
 // RunInteractiveHeatmap runs the heatmap in a minimal bubbletea program that
-// quits on q / esc / ctrl+c. The m2 roadmap adds scrolling, file-level
-// drilldown, and HTML export on top of this viewer.
+// quits on q / esc / ctrl+c. Shareable standalone output is produced by
+// RenderHTML / `survmap heatmap --html`.
 func RunInteractiveHeatmap(m attribution.SessionSurvivalMap, sessionID string) error {
 	p := tea.NewProgram(&heatmapModel{m: m, sessionID: sessionID})
 	_, err := p.Run()
@@ -142,7 +142,7 @@ func (mm *heatmapModel) View() string {
 // --- helpers ---
 
 type fileRow struct {
-	tool       string
+	tool        string
 	surv, churn int
 }
 
