@@ -19,40 +19,40 @@
       "zh": "看清记录的编辑哪些留在 HEAD。"
     },
     "sub": {
-      "en": "Survmap extracts file edits from a saved Claude Code transcript and compares their substantive lines with the repository’s current HEAD.",
-      "zh": "Survmap 从保存的 Claude Code 轨迹提取文件编辑，将其中实质内容行与仓库当前 HEAD 比较。"
+      "en": "Survmap parses a saved Claude Code session JSONL, extracts each assistant turn’s file edits, and compares the substantive lines they added with the repository’s current HEAD — no model calls, no upload of your transcript or code.",
+      "zh": "Survmap 解析已保存的 Claude Code 会话 JSONL，抽取每个 assistant turn 的文件编辑，把新增的实质内容行与仓库当前 HEAD 比较——不调用模型，也不上传会话或代码。"
     },
     "href": "#quickstart"
   },
   "advantages": [
     {
       "title": {
-        "en": "Inspect intermediate work",
-        "zh": "检查中间工作"
+        "en": "Per-turn attribution",
+        "zh": "逐轮归因"
       },
       "body": {
-        "en": "Scores refer back to specific edit turns.",
-        "zh": "评分对应具体编辑轮次。"
+        "en": "Every score points back to a concrete edit turn and file line, not one vague session total.",
+        "zh": "每个分数都能回到具体编辑轮次和文件行，而不是笼统的会话总分。"
       }
     },
     {
       "title": {
-        "en": "Use content evidence",
-        "zh": "使用内容证据"
+        "en": "Content evidence",
+        "zh": "内容证据"
       },
       "body": {
-        "en": "Matches retain paths and HEAD line information.",
-        "zh": "匹配保留路径与 HEAD 行信息。"
+        "en": "Scored lines record the HEAD path, line number and a best-effort commit SHA; the verdict comes from git HEAD and is machine-checkable.",
+        "zh": "每个计分行记录 HEAD 路径、行号和尽力解析的 commit SHA；存活判断来自 git HEAD，可机器检验。"
       }
     },
     {
       "title": {
-        "en": "Keep analysis local",
-        "zh": "本地分析"
+        "en": "Local and shareable",
+        "zh": "本机运行，可分享"
       },
       "body": {
-        "en": "The scorer needs no model request.",
-        "zh": "评分器无需模型请求。"
+        "en": "Pure Go reads through go-git with no host git CLI, model calls or network access; --html exports a single-file report with inline CSS.",
+        "zh": "纯 Go 通过 go-git 读取仓库，不依赖宿主 git CLI，不调用模型，也不访问网络；--html 导出内联 CSS 的单文件报告。"
       }
     }
   ],
@@ -68,8 +68,14 @@
     "source": "https://github.com/SuperMarioYL/survmap/blob/main/docs/demo-results.json",
     "steps": [
       {
-        "label": "Recorded run",
-        "body": "Production content-presence scorer over two explicit synthetic turns and supplied HEAD lines; no real repository history or productivity measurement.",
+        "label": {
+          "en": "Recorded run",
+          "zh": "记录的运行"
+        },
+        "body": {
+          "en": "Production content-presence scorer over two explicit synthetic turns and supplied HEAD lines; no real repository history or productivity measurement.",
+          "zh": "通过生产内容存留评分器，对两轮明确合成编辑和提供的 HEAD 行评分；不遍历真实仓库历史，也不衡量生产力。"
+        },
         "command": "go run ./examples/presentation-demo",
         "output": "turn-1: partial; survived=1 churned=1\nturn-2: churned; survived=0 churned=1\ntotal: 1/3 substantive lines present",
         "image": "/assets/presentation/demo-0-light.svg",
@@ -83,8 +89,8 @@
       "zh": "本地上手"
     },
     "body": {
-      "en": "Two explicit synthetic edit turns are compared with supplied HEAD lines through the production scorer.",
-      "zh": "通过生产评分器，把两轮明确合成编辑与提供的 HEAD 行比较。"
+      "en": "Install the CLI, run the bundled two-turn example, then score the same sample transcript against a temporary git repository. No model or network access is needed.",
+      "zh": "安装 CLI，运行随仓的两轮示例，再对同一个示例会话和临时 git 仓库评分。全程不需要模型或网络。"
     },
     "steps": [
       {
@@ -100,27 +106,46 @@
           "zh": "运行随仓示例"
         },
         "code": "go run ./examples/presentation-demo"
+      },
+      {
+        "title": {
+          "en": "Score the sample transcript",
+          "zh": "给示例会话评分"
+        },
+        "code": "rm -rf /tmp/survmap-demo && mkdir -p /tmp/survmap-demo\ncp examples/repo/main.go examples/sample.jsonl /tmp/survmap-demo/\n(cd /tmp/survmap-demo && git init -q && git add . && git -c user.name=demo -c user.email=demo@example.com commit -qm init)\n./survmap score examples/sample.jsonl --repo /tmp/survmap-demo\n./survmap heatmap examples/sample.jsonl --repo /tmp/survmap-demo"
       }
     ]
   },
   "limitations": [
     {
-      "en": "Content survival is not a productivity or value measurement. Similar lines can exist for unrelated reasons.",
-      "zh": "内容存留不等于生产力或价值；相似内容也可能因无关原因存在。"
+      "en": "Content survival is not a productivity or value measurement: a line may remain because nobody touched it, and similar content can exist for unrelated reasons.",
+      "zh": "内容存留不等于生产力或价值：一行可能只是没人动才留在 HEAD，相似内容也可能因无关原因存在。"
     },
     {
-      "en": "The parser supports Claude Code’s recorded tool-use shape; arbitrary Codex transcripts are not established as supported.",
-      "zh": "解析器支持 Claude Code 的 tool-use 记录形状，不代表任意 Codex 轨迹均受支持。"
+      "en": "The parser supports Claude Code’s tool-use transcript shape; arbitrary Codex or other agent transcripts are outside the current support scope.",
+      "zh": "解析器支持 Claude Code 的 tool-use 轨迹形状；任意 Codex 或其他 agent 轨迹不在当前支持范围。"
     },
     {
-      "en": "The offline demo supplies explicit synthetic HEAD lines. It does not test a repository history walk.",
-      "zh": "离线示例显式提供合成 HEAD 行，不测试仓库历史遍历。"
+      "en": "The offline demo supplies explicit synthetic HEAD lines; it does not test a real repository history walk.",
+      "zh": "离线示例显式提供合成 HEAD 行，不测试真实仓库的历史遍历。"
+    },
+    {
+      "en": "Only committed HEAD is compared; working-tree changes are excluded, and each run covers one repository and one session.",
+      "zh": "只比较已提交 HEAD，不包含工作区改动；每次分析覆盖单仓库单会话。"
+    },
+    {
+      "en": "Blame commit attribution is a content-keyed best-effort result (up to 1000 commits), not a full git blame.",
+      "zh": "blame 的 commit 归属是内容键控的尽力结果（最多回溯 1000 个提交），不是完整 git blame。"
     }
   ],
   "scene": {
     "kind": "neon-graph",
     "fallback": "/assets/presentation/scene-dark.svg",
-    "fallbackLight": "/assets/presentation/scene-light.svg"
+    "fallbackLight": "/assets/presentation/scene-light.svg",
+    "caption": {
+      "en": "Illustrative particle field — exact results in the recorded demo below.",
+      "zh": "示意粒子场——精确结果见下方记录的演示。"
+    }
   },
   "story": {
     "intro": {
@@ -129,8 +154,8 @@
         "zh": "从实际任务出发"
       },
       "body": {
-        "en": "The final diff hides intermediate rewrites. A per-turn content-presence report helps locate where work was retained or replaced, so you can inspect those turns directly.",
-        "zh": "最终 diff 隐去了中间改写过程。逐轮内容存留报告帮助定位保留或替换的工作，便于回到相应轮次检查。"
+        "en": "After a long session, the final diff keeps only the result: you cannot tell which turns were kept and which were written, rolled back or rewritten. Survmap scores whether each turn’s edits are still in HEAD once the session is finished, and unfolds the replay into a per-turn report so you can inspect the turns worth reviewing.",
+        "zh": "跑完一个长会话，最终 diff 只留下结果，中间哪几轮被保留、哪几轮写完又被回滚或改写无从分辨。Survmap 在会话结束后按每轮编辑是否仍在 HEAD 打分，把回放展开成逐轮报告，便于回看值得检查的轮次。"
       }
     },
     "sections": [
@@ -140,8 +165,8 @@
           "zh": "处理过程"
         },
         "body": {
-          "en": "The session parser extracts Write, Edit, MultiEdit and NotebookEdit records. The Git reader obtains HEAD content and best-effort blame data. The scorer matches substantive lines in order, then aggregates survived, churned, partial and skipped turns. An Edit contributes only the lines its new_string does not already carry in old_string, so unchanged context never counts as added content.",
-          "zh": "会话解析器提取 Write、Edit、MultiEdit 与 NotebookEdit；Git 读取器获取 HEAD 内容与尽力解析的 blame 数据。评分器按顺序匹配实质内容行，汇总 survived、churned、partial 和 skipped。一次 Edit 只把 new_string 中真正新增的行计入评分，old_string 里的上下文行不算新增。"
+          "en": "Write and NotebookEdit count their full new content; Edit and MultiEdit count only the lines new_string truly adds beyond old_string. Blank lines and bare braces are excluded, trailing whitespace is ignored, and each HEAD line is claimed at most once per session. Rejected edits with is_error:true are skipped, a leading UTF-8 BOM is stripped, and paths are canonicalized across relative spellings and symlinks; a file absent from HEAD scores as all churned.",
+          "zh": "Write 与 NotebookEdit 以完整新内容计分；Edit 与 MultiEdit 只计入 new_string 中相对 old_string 真正新增的行。空行和单独花括号不参与计分，行末空白忽略；同一 HEAD 行在每个会话中最多被认领一次。带 is_error:true 的被拒绝编辑会被跳过，行首 UTF-8 BOM 在解析前剥离，路径会跨相对拼写和符号链接规范化；HEAD 中不存在的文件计为全部 churned。"
         },
         "image": {
           "light": "/assets/presentation/process-light.svg",
@@ -162,8 +187,8 @@
           "zh": "Survmap 的工作方式"
         },
         "body": {
-          "en": "The session parser extracts Write, Edit, MultiEdit and NotebookEdit records. The Git reader obtains HEAD content and best-effort blame data. The scorer matches substantive lines in order, then aggregates survived, churned, partial and skipped turns. An Edit contributes only the lines its new_string does not already carry in old_string, so unchanged context never counts as added content.",
-          "zh": "会话解析器提取 Write、Edit、MultiEdit 与 NotebookEdit；Git 读取器获取 HEAD 内容与尽力解析的 blame 数据。评分器按顺序匹配实质内容行，汇总 survived、churned、partial 和 skipped。一次 Edit 只把 new_string 中真正新增的行计入评分，old_string 里的上下文行不算新增。"
+          "en": "One single-file Go binary runs three in-process modules. The session parser correlates tool_use and tool_result records and extracts each turn’s added lines; the attribution core matches them per file in order against pure-Go go-git HEAD content and best-effort blame evidence; the renderer produces the per-turn table, red/green heatmap, minimal bubbletea viewer and standalone HTML report. No host git CLI, model call or network request is involved.",
+          "zh": "单个 Go 二进制包含三个进程内模块：会话解析器关联 tool_use 与 tool_result，提取每轮新增行；归因核心按文件有序匹配纯 Go（go-git）读取的 HEAD 内容与尽力解析的 blame 证据；渲染器输出逐轮表格、红绿热力图、最小 bubbletea viewer 与独立 HTML 报告。不依赖宿主 git CLI，不调用模型，也不发起网络请求。"
         },
         "image": {
           "light": "/assets/presentation/architecture-light.svg",
@@ -184,8 +209,8 @@
           "zh": "输入与输出"
         },
         "body": {
-          "en": "The following routes are implemented in the source. Choose the input that matches your task and keep the resulting artifact with your project.",
-          "zh": "以下路径已有源码实现。按任务选择输入，并把生成的结果与项目一起保存。"
+          "en": "The following routes are implemented in the source. Claude Code JSONL supplies recorded Write, Edit, MultiEdit and NotebookEdit calls; Git HEAD supplies committed file content and content-keyed blame evidence; terminal views cover the per-turn table, red/green heatmap and interactive viewer; --html writes a single-file report with inline CSS and no external assets, atomically replacing the target; release archives cover linux, darwin and windows on amd64 and arm64 with checksums.txt.",
+          "zh": "以下路径均已有源码实现。Claude Code JSONL 提供记录的 Write、Edit、MultiEdit 与 NotebookEdit 调用；Git HEAD 提供已提交文件内容与内容键控的 blame 证据；终端视图包括逐轮表格、红绿热力图与交互 viewer；--html 写出内联 CSS、无外部资源的单文件报告，并以原子重命名替换同名目标；发布归档覆盖 linux、darwin、windows 的 amd64 与 arm64，并附 checksums.txt。"
         },
         "image": {
           "light": "/assets/presentation/integrations-light.svg",
@@ -208,8 +233,8 @@
           "zh": "配置"
         },
         "body": {
-          "en": "--repo/-r selects the repository root; use the actual repository corresponding to the transcript. Only committed HEAD content is used. Blank lines and bare braces are excluded from scoring; trailing whitespace is ignored in line comparison.",
-          "zh": "--repo/-r 指定仓库根目录，应使用轨迹对应的实际仓库。比较使用已提交的 HEAD 内容；空行和单独花括号不参与计分，行末空白在比较时忽略。"
+          "en": "--repo / -r selects the repository root, default .; scoring reads only committed HEAD content, never uncommitted working-tree changes. Each run covers one repository and one session; the --html report loads no remote fonts, scripts or images. The parser implements Claude Code’s tool_use record shape; unparseable JSONL lines are skipped and a single line over 32MB returns an error. Blame evidence walks at most 1000 commits and is content-keyed, not a positional line diff.",
+          "zh": "--repo / -r 指定仓库根目录，默认 .；评分只读取已提交的 HEAD 内容，不读取工作区未提交修改。每次运行覆盖单仓库单会话；--html 报告不加载远程字体、脚本或图片。解析器实现 Claude Code 的 tool_use 记录形状，无法解析的 JSONL 行会被跳过，单行超过 32MB 会报错。blame 证据最多回溯 1000 个提交，按内容键控，不是逐行 positional diff。"
         }
       },
       {
@@ -218,10 +243,10 @@
           "zh": "进一步使用"
         },
         "body": {
-          "en": "The CLI exposes the following operations. Commands after the example use your own paths or identifiers.",
-          "zh": "CLI 提供以下操作。示例之外的命令需要替换成你的文件路径或标识。"
+          "en": "score prints the per-turn table and writes no files; heatmap draws the red/green bars, --interactive opens the bubbletea viewer (q / esc / ctrl+c to quit), and --html writes only the report path you pass. Invalid arguments or git read failures exit non-zero.",
+          "zh": "score 输出逐轮表格且不写文件；heatmap 绘制红绿条形，--interactive 打开 bubbletea viewer（q / esc / ctrl+c 退出），--html 只写你指定的报告路径。参数错误或 git 读取失败会以非零状态退出。"
         },
-        "code": "go run . score examples/sample.jsonl --repo /path/to/your/repo\ngo run . heatmap examples/sample.jsonl --repo /path/to/your/repo\ngo run . heatmap examples/sample.jsonl --repo /path/to/your/repo --html survival.html"
+        "code": "survmap score <session.jsonl> --repo /path/to/your/repo\nsurvmap heatmap <session.jsonl> --repo /path/to/your/repo\nsurvmap heatmap <session.jsonl> --repo /path/to/your/repo --interactive\nsurvmap heatmap <session.jsonl> --repo /path/to/your/repo --html survival.html"
       }
     ]
   }

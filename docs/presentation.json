@@ -17,7 +17,7 @@
         "detail": "internal/attribution"
       },
       {
-        "title": "Score / heatmap",
+        "title": "Score / heatmap / HTML",
         "detail": "internal/render"
       }
     ],
@@ -59,19 +59,23 @@
     "items": [
       {
         "title": "Claude JSONL",
-        "detail": "Recorded file mutation calls"
+        "detail": "Recorded file edit calls"
       },
       {
         "title": "Git HEAD",
-        "detail": "Current committed file content"
+        "detail": "Current committed content"
       },
       {
         "title": "Terminal view",
-        "detail": "Per-turn table and heatmap"
+        "detail": "Table, heatmap and viewer"
       },
       {
         "title": "HTML",
-        "detail": "Shareable rendered report"
+        "detail": "Inline standalone report"
+      },
+      {
+        "title": "Release archives",
+        "detail": "Linux / darwin / windows binaries"
       }
     ]
   }
