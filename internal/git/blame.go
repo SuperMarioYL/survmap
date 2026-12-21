@@ -50,9 +50,13 @@ func (r *Repo) HeadSHA() (string, error) {
 	return r.head.String(), nil
 }
 
+// ErrFileAbsent marks a path that is not present in the HEAD tree. It is
+// distinct from repository read errors, which callers must treat as fatal.
+var ErrFileAbsent = errors.New("path absent at HEAD")
+
 // FileAtHEAD reads path's contents at HEAD. The returned sha is the HEAD
-// commit. An absent file surfaces as a typed error the caller treats as
-// "file gone, all churned".
+// commit. An absent path surfaces as ErrFileAbsent so the caller can treat it
+// as "file gone, all churned"; any object read failure is returned as-is.
 func (r *Repo) FileAtHEAD(path string) (content string, sha string, err error) {
 	commit, err := r.r.CommitObject(r.head)
 	if err != nil {
@@ -62,7 +66,19 @@ func (r *Repo) FileAtHEAD(path string) (content string, sha string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	f, err := tree.File(path)
+	entry, err := tree.FindEntry(path)
+	if err != nil {
+		if errors.Is(err, object.ErrEntryNotFound) || errors.Is(err, object.ErrDirectoryNotFound) {
+			return "", "", fmt.Errorf("%w: %s", ErrFileAbsent, path)
+		}
+		return "", "", err
+	}
+	// A directory (or submodule) entry is not a file at HEAD; keep treating it
+	// as absent rather than failing to load its object as a blob.
+	if !entry.Mode.IsFile() {
+		return "", "", fmt.Errorf("%w: %s", ErrFileAbsent, path)
+	}
+	f, err := tree.TreeEntryFile(entry)
 	if err != nil {
 		return "", "", err
 	}
@@ -76,11 +92,14 @@ func (r *Repo) FileAtHEAD(path string) (content string, sha string, err error) {
 // Blame returns one BlameLine per line of path at HEAD, each tagged with the
 // commit currently holding it (a best-effort, content-based commit walk).
 // If the file is absent at HEAD it returns (nil, nil) so the caller can mark
-// every added line as churned.
+// every added line as churned; object read failures are returned as errors.
 func (r *Repo) Blame(path string) ([]BlameLine, error) {
 	content, headSHA, err := r.FileAtHEAD(path)
 	if err != nil {
-		return nil, nil
+		if errors.Is(err, ErrFileAbsent) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	headLines := splitLines(content)
 	blame := make([]BlameLine, len(headLines))

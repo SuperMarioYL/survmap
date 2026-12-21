@@ -252,6 +252,186 @@ func TestScore_TwoTurnsInOneFunctionHaveNoPhantomChurn(t *testing.T) {
 	}
 }
 
+// TestScore_BlameReadErrorIsFatal is the v0.5.0 regression: a repository whose
+// HEAD commit or blob object cannot be read must fail scoring with an error
+// instead of reporting the file as absent and scoring a 100% churn verdict.
+func TestScore_BlameReadErrorIsFatal(t *testing.T) {
+	headContent := "package main\n\nfunc kept() {}\n"
+	turns := parseWriteTurns(t, "main.go", headContent)
+
+	cases := []struct {
+		name    string
+		corrupt func(t *testing.T, dir string)
+	}{
+		{"missing HEAD commit object", func(t *testing.T, dir string) {
+			repo, err := gogit.PlainOpen(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref, err := repo.Head()
+			if err != nil {
+				t.Fatal(err)
+			}
+			removeLooseObject(t, dir, ref.Hash().String())
+		}},
+		{"missing blob object", func(t *testing.T, dir string) {
+			repo, err := gogit.PlainOpen(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref, err := repo.Head()
+			if err != nil {
+				t.Fatal(err)
+			}
+			commit, err := repo.CommitObject(ref.Hash())
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree, err := commit.Tree()
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry, err := tree.FindEntry("main.go")
+			if err != nil {
+				t.Fatal(err)
+			}
+			removeLooseObject(t, dir, entry.Hash.String())
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := commitFileRepo(t, headContent)
+			tc.corrupt(t, dir)
+
+			g, err := git.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := Score(turns, g)
+			if err == nil {
+				t.Fatalf("Score succeeded (survived=%d churned=%d) despite unreadable HEAD object; want error",
+					m.TotalSurvived, m.TotalChurned)
+			}
+		})
+	}
+}
+
+// TestScore_AbsentPathAtHEADStillChurned guards the absent-file path: a file
+// genuinely missing from the HEAD tree must still score all lines churned
+// without an error now that object read failures are fatal.
+func TestScore_AbsentPathAtHEADStillChurned(t *testing.T) {
+	dir := commitFileRepo(t, "package main\n")
+	turns := parseWriteTurns(t, "deleted.go", "func gone() {}\nfunc alsoGone() {}\n")
+
+	g, err := git.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Score(turns, g)
+	if err != nil {
+		t.Fatalf("Score returned error for a path absent at HEAD: %v", err)
+	}
+	if m.TotalAdded != 2 || m.TotalSurvived != 0 || m.TotalChurned != 2 {
+		t.Fatalf("got added/survived/churned = %d/%d/%d want 2/0/2",
+			m.TotalAdded, m.TotalSurvived, m.TotalChurned)
+	}
+	if m.Turns[0].Status != StatusChurned {
+		t.Fatalf("status = %s want churned", m.Turns[0].Status)
+	}
+}
+
+// TestScore_IntactRepoControl pins that an intact repository still scores its
+// surviving lines without error.
+func TestScore_IntactRepoControl(t *testing.T) {
+	headContent := "package main\n\nconst a = 1\nconst b = 2\nconst c = 3\n\nfunc main() {\n\tuse(a, b, c)\n}\n"
+	dir := commitFileRepo(t, headContent)
+	turns := parseWriteTurns(t, "main.go", headContent)
+
+	g, err := git.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Score(turns, g)
+	if err != nil {
+		t.Fatalf("Score on intact repo returned error: %v", err)
+	}
+	if m.TotalAdded != 6 || m.TotalSurvived != 6 || m.TotalChurned != 0 {
+		t.Fatalf("got added/survived/churned = %d/%d/%d want 6/6/0",
+			m.TotalAdded, m.TotalSurvived, m.TotalChurned)
+	}
+	if m.Turns[0].Status != StatusSurvived {
+		t.Fatalf("status = %s want survived", m.Turns[0].Status)
+	}
+}
+
+// commitFileRepo creates a temp git repo with main.go committed at HEAD and
+// returns its worktree root.
+func commitFileRepo(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	repo, err := gogit.PlainInit(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := repo.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBilly(w.Filesystem.Root(), "main.go", content); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Add("main.go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Commit("init", &gogit.CommitOptions{
+		Author: &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// removeLooseObject deletes the loose object file for hash under .git/objects.
+func removeLooseObject(t *testing.T, dir, hash string) {
+	t.Helper()
+	p := filepath.Join(dir, ".git", "objects", hash[:2], hash[2:])
+	if err := os.Remove(p); err != nil {
+		t.Fatalf("remove loose object %s: %v", hash, err)
+	}
+}
+
+// parseWriteTurns parses a one-turn Write transcript recording filePath.
+func parseWriteTurns(t *testing.T, filePath, content string) []session.Turn {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"type":      "assistant",
+		"timestamp": "2026-08-15T10:00:00Z",
+		"uuid":      "u1",
+		"message": map[string]any{
+			"role": "assistant",
+			"content": []map[string]any{{
+				"type": "tool_use",
+				"name": "Write",
+				"input": map[string]any{
+					"file_path": filePath,
+					"content":   content,
+				},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns, err := session.Parse(strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 1 {
+		t.Fatalf("got %d turns want 1", len(turns))
+	}
+	return turns
+}
+
 func writeBilly(root, rel, content string) error {
 	full := filepath.Join(root, rel)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
